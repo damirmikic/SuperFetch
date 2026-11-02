@@ -707,7 +707,39 @@ export function renderMarkets(markets) {
   renderMarketsForCurrentFilter();
 }
 
+// ── CSV kind lock ────────────────────────────────────────────────────────────
+// Specijali, statistika and player props each go into their own CSV file. The
+// first add claims the CSV for its kind; other kinds are refused until the CSV
+// is cleared.
+const CSV_KIND_LABELS = { specijali: "specijale", statistika: "statistiku", players: "igrače" };
+let csvKind = null;
+// Set while "Dodaj default" runs: its list mixes combo and O/U markets, but
+// all of it is statistika.
+let csvKindOverride = null;
+
+function getCurrentCsvKind() {
+  const csv = elements.csvOutput.value.trim();
+  if (!csv) return null;
+  if (csvKind) return csvKind;
+  const state = detectCsvState(csv);
+  return CSV_KIND_LABELS[state] ? state : null;
+}
+
+/** Returns true if a row of `kind` may go into the CSV; otherwise warns and returns false. */
+export function ensureCsvKind(kind) {
+  const wanted = csvKindOverride ?? kind;
+  const current = getCurrentCsvKind();
+  if (!current || current === wanted) return true;
+  showToast(`CSV već sadrži ${CSV_KIND_LABELS[current]}.\nSpecijali, statistika i igrači ne mogu u isti CSV — obriši CSV pa dodaj.`, "warning");
+  return false;
+}
+
+export function setCsvKind(kind) {
+  csvKind = csvKindOverride ?? kind;
+}
+
 export function renderCsvOutput(csv, filename, rowCount) {
+  if (!csv) csvKind = null;
   elements.csvOutput.value = csv;
   elements.downloadCsvButton.disabled = !csv;
   elements.clearCsvButton.disabled = !csv;
@@ -1533,15 +1565,7 @@ function createPlayerGroupCard(query, matches, side) {
       }
     } else {
       const csvValue = elements.csvOutput.value.trim();
-      const state = detectCsvState(csvValue);
-      if (state === "statistika") {
-        showToast("Ocisti statistiku prvo", "warning");
-        return;
-      }
-      if (state === "specijali") {
-        showToast("Nije dozvoljeno mešanje specijala i igrača", "warning");
-        return;
-      }
+      if (!ensureCsvKind("players")) return;
       const csvLines = csvValue.split(/\r?\n/);
       const firstMatchLine = csvLines.find((l) => l.startsWith("MATCH_NAME:"));
       const csvTeam = firstMatchLine ? firstMatchLine.slice("MATCH_NAME:".length).split(",")[0].trim() : "";
@@ -1972,7 +1996,9 @@ function createOddButton(odd, contextText = "", comboMarketName = null, marketUu
       const currentMarketName = addBtn.dataset.currentMarketName;
       // For single-outcome combos the label mirrors the market name; keep "DA" in Gost even after an edit
       const dispatchOdd = label.dataset.usesMarketName === "true" ? { ...odd, name: currentMarketName } : odd;
-      document.dispatchEvent(new CustomEvent("add-specijal-to-csv", { detail: { marketName: currentMarketName, odd: dispatchOdd, button: addBtn, isCombo } }));
+      // Non-combo add buttons here belong to split statistika markets
+      const kind = isCombo ? "specijali" : "statistika";
+      document.dispatchEvent(new CustomEvent("add-specijal-to-csv", { detail: { marketName: currentMarketName, odd: dispatchOdd, button: addBtn, isCombo, csvKind: kind } }));
     }
   });
 
@@ -2193,12 +2219,17 @@ function _matchesDefaultOuRule(market, rule) {
 export function addDefaultStatistikaMarkets() {
   if (!currentEvent || !currentMarkets.length) return;
 
-  const csv = elements.csvOutput.value.trim();
-  if (csv && detectCsvState(csv) === "players") {
-    showToast("Ocisti igrače prvo", "warning");
-    return;
-  }
+  if (!ensureCsvKind("statistika")) return;
 
+  csvKindOverride = "statistika";
+  try {
+    addDefaultStatistikaMarketsUnchecked();
+  } finally {
+    csvKindOverride = null;
+  }
+}
+
+function addDefaultStatistikaMarketsUnchecked() {
   const home = currentEvent.homeTeam || "";
   const away = currentEvent.awayTeam || "";
   const host = _getDefaultHost();
@@ -2250,7 +2281,7 @@ export function addDefaultStatistikaMarkets() {
           btn.dataset.marketType = "outright";
           host.appendChild(btn);
           document.dispatchEvent(new CustomEvent("add-specijal-to-csv", {
-            detail: { marketName: market.marketName, odd, button: btn, isCombo: isCombo }
+            detail: { marketName: market.marketName, odd, button: btn, isCombo: isCombo, csvKind: "statistika" }
           }));
         }
       }

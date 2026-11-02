@@ -1,5 +1,5 @@
 import { fetchMarketsForEvent, fetchPrematchEventsForCompetition, fetchTennisCompetitions } from "./api.js";
-import { buildSingleOddCsvRow, buildStatistikaMarketCsvRow, buildSpecijaliBlock, buildSpecijalRow, removeCsvRow, replaceCsvRow, removePlayerOddFromCsv, removeSpecijalRowFromCsv, countCsvRows, CSV_COLUMNS, makeCsvFilename, detectCsvState } from "./csv.js";
+import { buildSingleOddCsvRow, buildStatistikaMarketCsvRow, buildSpecijaliBlock, buildSpecijalRow, removeCsvRow, replaceCsvRow, removePlayerOddFromCsv, removeSpecijalRowFromCsv, countCsvRows, CSV_COLUMNS, makeCsvFilename } from "./csv.js";
 import {
   getSelectedCompetition,
   getSelectedEvent,
@@ -29,7 +29,9 @@ import {
   getEventName,
   getRewrittenTeamNames,
   showToast,
-  handleCsvDownloadWithConfirmation
+  handleCsvDownloadWithConfirmation,
+  ensureCsvKind,
+  setCsvKind
 } from "./ui.js";
 
 const { select, eventSelect, refreshButton, downloadCsvButton, clearCsvButton } = getElements();
@@ -125,15 +127,7 @@ document.addEventListener("add-odd-to-csv", ({ detail: { marketName, odd, button
   if (!row) return;
 
   const existing = getCsvOutput().trim();
-  const state = detectCsvState(existing);
-  if (state === "statistika") {
-    showToast("Ocisti statistiku prvo", "warning");
-    return;
-  }
-  if (state === "specijali") {
-    showToast("Nije dozvoljeno mešanje specijala i igrača", "warning");
-    return;
-  }
+  if (!ensureCsvKind("players")) return;
 
   const rewrittenTeams = getRewrittenTeamNames();
   const teamName = odd.playerTeam === "home"
@@ -185,6 +179,7 @@ document.addEventListener("add-odd-to-csv", ({ detail: { marketName, odd, button
     }
   }
 
+  setCsvKind("players");
   renderCsvOutput(newCsv, makeCsvFilename(event, teamName), countCsvRows(newCsv));
   button.dataset.csvRow = row;
   button.dataset.originalPrice = odd.price;
@@ -210,7 +205,7 @@ document.addEventListener("remove-odd-from-csv", ({ detail: { button } }) => {
   renderCsvOutput(newCsv, getCurrentCsvFilename(), countCsvRows(newCsv));
 });
 
-document.addEventListener("add-specijal-to-csv", ({ detail: { marketName, odd, button, isCombo } }) => {
+document.addEventListener("add-specijal-to-csv", ({ detail: { marketName, odd, button, isCombo, csvKind = "specijali" } }) => {
   const event = getSelectedEvent();
   if (!event) return;
 
@@ -221,10 +216,7 @@ document.addEventListener("add-specijal-to-csv", ({ detail: { marketName, odd, b
   if (!row) return;
 
   const existing = getCsvOutput().trim();
-  if (detectCsvState(existing) === "players") {
-    showToast("Nije dozvoljeno mešanje specijala i igrača", "warning");
-    return;
-  }
+  if (!ensureCsvKind(csvKind)) return;
   if (existing && existing.split(/\r?\n/).some((line) => line === row)) return;
 
   let newCsv;
@@ -238,6 +230,7 @@ document.addEventListener("add-specijal-to-csv", ({ detail: { marketName, odd, b
   }
 
   const eventFilename = makeCsvFilename(event, getEventName());
+  setCsvKind(csvKind);
   renderCsvOutput(newCsv, eventFilename, countCsvRows(newCsv));
   button.dataset.csvRow = row;
   button.dataset.originalPrice = odd.price;
@@ -285,10 +278,7 @@ document.addEventListener("add-statistika-to-csv", ({ detail: { market, button }
   if (!row) return;
 
   const existing = getCsvOutput().trim();
-  if (detectCsvState(existing) === "players") {
-    showToast("Ocisti igrače prvo", "warning");
-    return;
-  }
+  if (!ensureCsvKind("statistika")) return;
   if (existing && existing.split(/\r?\n/).some((line) => line === row)) return;
 
   const eventName = getEventName();
@@ -297,6 +287,7 @@ document.addEventListener("add-statistika-to-csv", ({ detail: { market, button }
     : `${CSV_COLUMNS.join(",")}\r\nMATCH_NAME:Specijal\r\nLEAGUE_NAME:${eventName}\r\n${row}`;
 
   const statFilename = makeCsvFilename(event, getEventName());
+  setCsvKind("statistika");
   renderCsvOutput(newCsv, statFilename, countCsvRows(newCsv));
   button.dataset.csvRow = row;
   for (const o of market.odds) {
