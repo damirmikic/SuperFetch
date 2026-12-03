@@ -13,6 +13,7 @@ const MANUAL_KEY = "superfetch.handballManual";
 const SHOW_ALL_KEY = "superfetch.handballShowAll";
 const EDITABLE_ODDS_KEY = "superfetch.handballEditableOdds";
 const OVERRIDES_KEY = "superfetch.handballOverrides";
+const TEAM_NAMES_KEY = "superfetch.handballTeamNames";
 // A manual entry outlives its fixture by this much, then is pruned on load.
 const MANUAL_EXPIRY_MS = 12 * 60 * 60 * 1000;
 const MANUAL_MARKET = { marketId: "1098", marketName: "zbroj golova igrača" };
@@ -57,6 +58,9 @@ const staticTeams = HANDBALL_PLAYER_TEAMS.map(([player, team]) => ({ player, tea
 const learnedTeams = loadLearnedTeams();
 const manual = loadManual();
 const overrides = loadOverrides();
+// Edited team names for the CSV, { fixtureId: { home?, away? } }. Display only:
+// player->team matching keeps using the feed's own names.
+const teamNameOverrides = loadTeamNameOverrides();
 
 const state = {
   fixtures: [],
@@ -296,7 +300,7 @@ function renderPlayers() {
     return;
   }
 
-  els.playersTitle.textContent = `${fixture.home} - ${fixture.away}`;
+  els.playersTitle.textContent = `${teamLabel(fixture, "home")} - ${teamLabel(fixture, "away")}`;
   const { date, time } = formatKickoff(fixture.startsAt);
   els.datetime.textContent = `${date} ${time}`;
 
@@ -350,6 +354,37 @@ function renderPlayers() {
   knownNote.className = "csv-status-text";
   knownNote.textContent = `Tim poznat za ${knownCount} od ${rows.length} igrača`;
   toolbar.append(addKnownButton, knownNote);
+
+  const nameWrap = document.createElement("div");
+  nameWrap.className = "handball-team-names";
+  nameWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex-basis:100%";
+  for (const side of ["home", "away"]) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "event-rewrite-input";
+    input.placeholder = fixture[side];
+    input.value = teamNameOverrides[fixture.fixtureId]?.[side] ?? "";
+    input.title = `Naziv tima u CSV-u (${side === "home" ? "domaćin" : "gost"}); prazno = ${fixture[side]}`;
+    input.addEventListener("input", () => {
+      setTeamName(fixture, side, input.value);
+      els.playersTitle.textContent = `${teamLabel(fixture, "home")} - ${teamLabel(fixture, "away")}`;
+      renderCsv();
+    });
+    if (side === "away") nameWrap.append(Object.assign(document.createElement("span"), { textContent: "-" }));
+    nameWrap.append(input);
+  }
+  const resetNames = document.createElement("button");
+  resetNames.type = "button";
+  resetNames.className = "action-btn action-btn--secondary";
+  resetNames.textContent = "Vrati imena";
+  resetNames.addEventListener("click", () => {
+    delete teamNameOverrides[fixture.fixtureId];
+    saveTeamNameOverrides();
+    renderPlayers();
+    renderCsv();
+  });
+  nameWrap.append(resetNames);
+  toolbar.append(nameWrap);
   if (fixture.manual) {
     const removeFixtureButton = document.createElement("button");
     removeFixtureButton.type = "button";
@@ -796,9 +831,9 @@ function buildCsv() {
       const rows = rowsFor(fixture).filter((p) => state.added.get(lineKey(fixture.fixtureId, p.lineId)) === side);
       if (!rows.length) continue;
 
-      const teamName = side === "home" ? fixture.home : fixture.away;
+      const teamName = teamLabel(fixture, side);
       teamNames.add(teamName);
-      fixtureNames.add(`${fixture.home} ${fixture.away}`);
+      fixtureNames.add(`${teamLabel(fixture, "home")} ${teamLabel(fixture, "away")}`);
       lines.push(`LEAGUE_NAME:${teamName}`);
 
       const { date, time } = formatKickoff(fixture.startsAt);
@@ -1178,6 +1213,37 @@ function loadOverrides() {
   } catch {
     return {};
   }
+}
+
+function loadTeamNameOverrides() {
+  try {
+    return JSON.parse(localStorage.getItem(TEAM_NAMES_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveTeamNameOverrides() {
+  try {
+    localStorage.setItem(TEAM_NAMES_KEY, JSON.stringify(teamNameOverrides));
+  } catch (error) {
+    console.warn("Izmjene naziva timova nisu sačuvane", error);
+  }
+}
+
+// The name the CSV and title use: the edit if there is one, else the feed's.
+function teamLabel(fixture, side) {
+  return teamNameOverrides[fixture.fixtureId]?.[side]?.trim() || fixture[side];
+}
+
+function setTeamName(fixture, side, value) {
+  const entry = teamNameOverrides[fixture.fixtureId] ?? {};
+  const trimmed = value.trim();
+  if (trimmed && trimmed !== fixture[side]) entry[side] = trimmed;
+  else delete entry[side];
+  if (Object.keys(entry).length) teamNameOverrides[fixture.fixtureId] = entry;
+  else delete teamNameOverrides[fixture.fixtureId];
+  saveTeamNameOverrides();
 }
 
 function saveOverrides() {
